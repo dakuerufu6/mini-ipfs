@@ -1,0 +1,74 @@
+name: mini-ipfs
+
+x-app: &app
+  build: .
+  image: mini-ipfs-app:local
+  restart: unless-stopped
+
+x-db: &db
+  image: postgres:17
+  environment:
+    POSTGRES_DB: ipfs
+    POSTGRES_USER: ipfs
+    POSTGRES_PASSWORD: ipfs
+  healthcheck:
+    test: [CMD-SHELL, pg_isready -U ipfs -d ipfs]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+  restart: unless-stopped
+
+services:
+  db1:
+    <<: *db
+    volumes: [db1-data:/var/lib/postgresql/data]
+  db2:
+    <<: *db
+    volumes: [db2-data:/var/lib/postgresql/data]
+  ipfs-node-1:
+    <<: *app
+    command: [python, -m, uvicorn, ipfs_node.main:app, --host, 0.0.0.0, --port, '8000']
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs@db1:5432/ipfs
+      IPFS_NODE_URL: http://ipfs-node-1:8000
+      IPFS_PEER: http://ipfs-node-2:8000
+    ports: ['127.0.0.1:8001:8000']
+    depends_on:
+      db1: {condition: service_healthy}
+  ipfs-node-2:
+    <<: *app
+    command: [python, -m, uvicorn, ipfs_node.main:app, --host, 0.0.0.0, --port, '8000']
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs@db2:5432/ipfs
+      IPFS_NODE_URL: http://ipfs-node-2:8000
+      IPFS_PEER: http://ipfs-node-1:8000
+    ports: ['127.0.0.1:8002:8000']
+    depends_on:
+      db2: {condition: service_healthy}
+  uploader:
+    <<: *app
+    command: [python, -m, uvicorn, uploader.main:app, --host, 0.0.0.0, --port, '8000']
+    environment:
+      IPFS_NODE: http://ipfs-node-1:8000
+    ports: ['127.0.0.1:8003:8000']
+    depends_on: [ipfs-node-1]
+  db3:
+    <<: *db
+    profiles: [extra]
+    volumes: [db3-data:/var/lib/postgresql/data]
+  ipfs-node-3:
+    <<: *app
+    profiles: [extra]
+    command: [python, -m, uvicorn, ipfs_node.main:app, --host, 0.0.0.0, --port, '8000']
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs@db3:5432/ipfs
+      IPFS_NODE_URL: http://ipfs-node-3:8000
+      IPFS_PEER: http://ipfs-node-1:8000
+    ports: ['127.0.0.1:8004:8000']
+    depends_on:
+      db3: {condition: service_healthy}
+
+volumes:
+  db1-data:
+  db2-data:
+  db3-data:
